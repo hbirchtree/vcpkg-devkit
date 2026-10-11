@@ -209,11 +209,46 @@ target_include_directories(gdbstub PRIVATE ${LIBOGC_INCLUDES} INTERFACE $<INSTAL
 target_compile_options(gdbstub PRIVATE ${LIBOGC_OPTS})
 
 # ---------------------------------------------------------------------------
+# bba - lwIP over the GameCube broadband adapter; provides the net_* calls the
+# BSD socket layer in libogc wraps. Wii networking goes through IOS instead.
+# ---------------------------------------------------------------------------
+set(LIBOGC_TARGETS gdbstub libogc tinysmb)
+if(GAMECUBE)
+    add_library(bba STATIC
+        lwip/network.c
+        lwip/netio.c
+        lwip/arch/gc/netif/gcif.c
+        lwip/core/inet.c
+        lwip/core/mem.c
+        lwip/core/dhcp.c
+        lwip/core/raw.c
+        lwip/core/memp.c
+        lwip/core/netif.c
+        lwip/core/pbuf.c
+        lwip/core/stats.c
+        lwip/core/sys.c
+        lwip/core/tcp.c
+        lwip/core/tcp_in.c
+        lwip/core/tcp_out.c
+        lwip/core/udp.c
+        lwip/core/ipv4/icmp.c
+        lwip/core/ipv4/ip.c
+        lwip/core/ipv4/ip_frag.c
+        lwip/core/ipv4/ip_addr.c
+        lwip/netif/etharp.c
+        lwip/netif/loopif.c
+    )
+    target_include_directories(bba PRIVATE ${LIBOGC_INCLUDES} INTERFACE $<INSTALL_INTERFACE:include>)
+    target_compile_options(bba PRIVATE ${LIBOGC_OPTS})
+    list(APPEND LIBOGC_TARGETS bba)
+endif()
+
+# ---------------------------------------------------------------------------
 # Install: archives, headers (devkitPPC layout so <gccore.h> and <ogc/*.h>
 # both resolve from one include/), and the generated version header.
 # ---------------------------------------------------------------------------
 install(
-    TARGETS gdbstub libogc tinysmb
+    TARGETS ${LIBOGC_TARGETS}
     EXPORT libogc
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
 )
