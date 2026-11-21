@@ -5,8 +5,8 @@
       "port-version": 1
     },
     "libogc": {
-      "baseline": "3.1.0",
-      "port-version": 4
+      "baseline": "3.2.1",
+      "port-version": 5
     },
     "libfat": {
       "baseline": "1.1.5",

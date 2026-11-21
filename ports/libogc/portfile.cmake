@@ -1,7 +1,7 @@
 vcpkg_download_distfile(ARCHIVE
-    URLS https://github.com/devkitPro/libogc/archive/refs/tags/v3.1.0.tar.gz
+    URLS https://github.com/devkitPro/libogc/archive/refs/tags/v3.2.1.tar.gz
     FILENAME ${PORT}.tar.gz
-    SHA512 e484fdb27ed73d703302fc0f78abd9a1eaf18291399764ac9b4c747815e2f8e8396923a889a16ba032087886d093fd3be88c4e91285ad7fc062f0cba8395c577
+    SHA512 832563dc8e28fed753d37ca3c823abb0cfce6b423af92d4387ff121652439dbfd760967c5c707436926e82b9dcecf3be5cfb4f08dc9c966c92cc7adee1492a60
 )
 
 vcpkg_extract_source_archive(
