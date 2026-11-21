@@ -154,7 +154,6 @@ add_library(libogc STATIC
     libogc/usb.c
     libogc/network_common.c
     libogc/sdgecko_io.c
-    libogc/sdgecko_buf.c
     libogc/gcsd.c
     libogc/argv.c
     libogc/network_wii.c
@@ -167,6 +166,11 @@ add_library(libogc STATIC
     libogc/sys_report.c
     libogc/default_panic.c
 )
+if(GAMECUBE)
+  target_sources(libogc PRIVATE
+    libogc/bba.c
+  )
+endif()
 
 set_target_properties(libogc PROPERTIES OUTPUT_NAME ogc)
 target_include_directories(libogc PRIVATE ${LIBOGC_INCLUDES} INTERFACE $<INSTALL_INTERFACE:include>)
@@ -188,7 +192,8 @@ target_compile_options(tinysmb PRIVATE ${LIBOGC_OPTS})
 #----------------------------------------------------------------------------
 # libdb - GDB stub over TCP/Gecko
 #----------------------------------------------------------------------------
-add_library(gdbstub STATIC
+if(GAMECUBE)
+  add_library(gdbstub STATIC
     libdb/uIP/bba.c
     libdb/uIP/memb.c
     libdb/uIP/memr.c
@@ -204,16 +209,34 @@ add_library(gdbstub STATIC
     libdb/debug_supp.c
     libdb/geckousb.c
     libdb/tcpip.c
-)
-target_include_directories(gdbstub PRIVATE ${LIBOGC_INCLUDES} INTERFACE $<INSTALL_INTERFACE:include>)
-target_compile_options(gdbstub PRIVATE ${LIBOGC_OPTS})
+  )
+  target_include_directories(gdbstub
+    PRIVATE ${LIBOGC_INCLUDES}
+    INTERFACE $<INSTALL_INTERFACE:include>
+  )
+  target_compile_options(gdbstub PRIVATE ${LIBOGC_OPTS})
+endif()
+
+# ---------------------------------------------------------------------------
+# iso9660 for devoptab IO access
+# ---------------------------------------------------------------------------
+add_library(iso9660 STATIC libiso9660/iso9660.c)
+target_include_directories(iso9660 PRIVATE ${LIBOGC_INCLUDES} INTERFACE $<INSTALL_INTERFACE:include>)
+target_compile_options(iso9660 PRIVATE ${LIBOGC_OPTS})
+
+# ---------------------------------------------------------------------------
+# aesnd and asnd DSP interfaces
+# ---------------------------------------------------------------------------
+
+# TODO: DSP compiler and linker setup required
 
 # ---------------------------------------------------------------------------
 # bba - lwIP over the GameCube broadband adapter; provides the net_* calls the
 # BSD socket layer in libogc wraps. Wii networking goes through IOS instead.
 # ---------------------------------------------------------------------------
-set(LIBOGC_TARGETS gdbstub libogc tinysmb)
+set(LIBOGC_TARGETS libogc tinysmb iso9660)
 if(GAMECUBE)
+    list(APPEND LIBOGC_TARGETS gdbstub)
     add_library(bba STATIC
         lwip/network.c
         lwip/netio.c
@@ -241,6 +264,48 @@ if(GAMECUBE)
     target_include_directories(bba PRIVATE ${LIBOGC_INCLUDES} INTERFACE $<INSTALL_INTERFACE:include>)
     target_compile_options(bba PRIVATE ${LIBOGC_OPTS})
     list(APPEND LIBOGC_TARGETS bba)
+endif()
+
+# ---------------------------------------------------------------------------
+# Wii support
+# - libdi for accessing the disc interface?
+# - wiiuse for peripherals
+# - lwbt for bluetooth interface access
+# ---------------------------------------------------------------------------
+if(WII)
+    add_library(di STATIC libdi/di.c)
+    add_library(lwbt STATIC
+      lwbt/bte.c
+      lwbt/btmemb.c
+      lwbt/btmemr.c
+      lwbt/btpbuf.c
+      lwbt/hci.c
+      lwbt/l2cap.c
+      lwbt/physbusif.c
+    )
+    add_library(wiiuse STATIC
+      wiiuse/classic.c
+      wiiuse/dynamics.c
+      wiiuse/events.c
+      wiiuse/guitar_hero_3.c
+      wiiuse/io.c
+      wiiuse/io_wii.c
+      wiiuse/ir.c
+      wiiuse/motion_plus.c
+      wiiuse/nunchuk.c
+      wiiuse/speaker.c
+      wiiuse/wiiboard.c
+      wiiuse/wiiuse.c
+      wiiuse/wpad.c
+    )
+    foreach(T di lwbt wiiuse)
+      target_include_directories(${T}
+        PRIVATE ${LIBOGC_INCLUDES}
+        INTERFACE $<INSTALL_INTERFACE:include>
+      )
+      target_compile_options(${T} PRIVATE ${LIBOGC_OPTS})
+      list(APPEND LIBOGC_TARGETS ${T})
+    endforeach()
 endif()
 
 # ---------------------------------------------------------------------------

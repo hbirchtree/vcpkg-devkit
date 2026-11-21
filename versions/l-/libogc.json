@@ -24,6 +24,11 @@
       "port-version": 5,
       "git-tree": "391f60d4e4ec90c1de9e630e3564f4ed25192b31",
       "version": "3.2.1"
+    },
+    {
+      "port-version": 6,
+      "git-tree": "5dcca69fce5e4f67b73e49c095bc9591147aad7c",
+      "version": "3.2.1"
     }
   ]
 }
