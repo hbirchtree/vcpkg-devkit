@@ -260,6 +260,10 @@ if(GAMECUBE)
         lwip/core/ipv4/ip_addr.c
         lwip/netif/etharp.c
         lwip/netif/loopif.c
+        # Other adapters, from libogc2 (netif/ in the port)
+        lwip/netif/enc28j60if.c
+        lwip/netif/w5500if.c
+        lwip/netif/w6x00if.c
     )
     target_include_directories(bba PRIVATE ${LIBOGC_INCLUDES} INTERFACE $<INSTALL_INTERFACE:include>)
     target_compile_options(bba PRIVATE ${LIBOGC_OPTS})

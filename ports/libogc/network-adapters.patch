@@ -1,0 +1,306 @@
+diff --git a/gc/ogc/exi.h b/gc/ogc/exi.h
+index 62e621e..14a4030 100644
+--- a/gc/ogc/exi.h
++++ b/gc/ogc/exi.h
+@@ -186,6 +186,11 @@ s32 EXI_Lock(s32 nChn,s32 nDev,EXICallback unlockCB);
+ */
+ s32 EXI_LockSync(s32 nChn, s32 nDev);
+ 
++/*! \fn s32 EXI_LockEx(s32 nChn,s32 nDev)
++\brief Same as EXI_LockSync, under libogc2's name.
++*/
++s32 EXI_LockEx(s32 nChn,s32 nDev);
++
+ 
+ /*! \fn s32 EXI_Unlock(s32 nChn)
+ \brief Unlock the desired EXI channel.
+@@ -235,6 +240,18 @@ s32 EXI_Deselect(s32 nChn);
+ */
+ s32 EXI_Sync(s32 nChn);
+ 
++/*! \fn s32 EXI_DmaEx(s32 nChn,void *pData,u32 nLen,u32 nMode)
++\brief A synchronous transfer of any length and alignment, by DMA where it can.
++\return 1 on success, 0 on failure
++*/
++s32 EXI_DmaEx(s32 nChn,void *pData,u32 nLen,u32 nMode);
++
++/*! \fn s32 EXI_GetIDEx(s32 nChn,s32 nDev,u32 *nId)
++\brief Reads a device's ID on a channel the caller has already locked.
++\return 1 on success, 0 on failure
++*/
++s32 EXI_GetIDEx(s32 nChn,s32 nDev,u32 *nId);
++
+ 
+ /*! \fn s32 EXI_Imm(s32 nChn,void *pData,u32 nLen,u32 nMode,EXICallback tc_cb)
+ \brief Initializes an immediate mode EXI transfer.
+diff --git a/gc/ogc/lwp.h b/gc/ogc/lwp.h
+index ff47d44..444e7a5 100644
+--- a/gc/ogc/lwp.h
++++ b/gc/ogc/lwp.h
+@@ -39,6 +39,7 @@ distribution.
+ */ 
+ 
+ #include <gctypes.h>
++#include <time.h>
+ #include <gcbool.h>
+ 
+ #define LWP_CLOSED					-1
+@@ -180,6 +181,12 @@ void LWP_CloseQueue(lwpq_t thequeue);
+ */
+ s32 LWP_ThreadSleep(lwpq_t thequeue);
+ 
++/*! \fn s32 LWP_ThreadTimedSleep(lwpq_t thequeue,const struct timespec *reltime)
++\brief Like LWP_ThreadSleep, but gives up after reltime.
++\return 0 when woken, ETIMEDOUT when the time ran out
++*/
++s32 LWP_ThreadTimedSleep(lwpq_t thequeue,const struct timespec *reltime);
++
+ 
+ /*! \fn void LWP_ThreadSignal(lwpq_t thequeue)
+ \brief Signals one thread to be revmoved from the thread synchronization queue and sets it back to running state.
+diff --git a/gc/ogc/semaphore.h b/gc/ogc/semaphore.h
+index fc37444..89a4f8e 100644
+--- a/gc/ogc/semaphore.h
++++ b/gc/ogc/semaphore.h
+@@ -38,6 +38,7 @@ distribution.
+ 
+ 
+ #include <gctypes.h>
++#include <time.h>
+ 
+ #define LWP_SEM_NULL			0xffffffff
+ 
+@@ -80,6 +81,12 @@ s32 LWP_SemDestroy(sem_t sem);
+ */
+ s32 LWP_SemWait(sem_t sem);
+ 
++/*! \fn s32 LWP_SemTimedWait(sem_t sem,const struct timespec *reltime)
++\brief Like LWP_SemWait, but gives up after reltime.
++\return 0 when taken, ETIMEDOUT when the time ran out
++*/
++s32 LWP_SemTimedWait(sem_t sem,const struct timespec *reltime);
++
+ /*! \fn s32 LWP_SemGetValue(sem_t sem, u32* value)
+ \brief return the current semaphore count
+ \param[in] sem handle to the sem_t structure.
+diff --git a/libogc/exi.c b/libogc/exi.c
+index e0ea94b..343c9df 100644
+--- a/libogc/exi.c
++++ b/libogc/exi.c
+@@ -36,6 +36,7 @@ distribution.
+ #include "processor.h"
+ #include "system.h"
+ #include "exi.h"
++#include "cache.h"
+ #include "gcutil.h"
+ 
+ #include <tuxedo/thread.h>
+@@ -312,6 +313,12 @@ s32 EXI_LockSync(s32 nChn, s32 nDev)
+ 	return 1;
+ }
+ 
++// From libogc2, for its network adapter drivers
++s32 EXI_LockEx(s32 nChn,s32 nDev)
++{
++	return EXI_LockSync(nChn,nDev);
++}
++
+ s32 EXI_Unlock(s32 nChn)
+ {
+ 	u32 level,dev;
+@@ -675,6 +682,52 @@ static s32 __unlocked_handler(s32 nChn,s32 nDev)
+ 	return 1;
+ }
+ 
++// From libogc2: the head and tail off cache-line alignment go immediate
++s32 EXI_DmaEx(s32 nChn,void *pData,u32 nLen,u32 nMode)
++{
++	u32 roundlen;
++	s32 missalign;
++	s32 len = nLen;
++	u8 *ptr = pData;
++
++	if(!ptr || len<=0) return 0;
++
++	missalign = -((u32)ptr)&0x1f;
++	if((len-missalign)<32) return EXI_ImmEx(nChn,ptr,len,nMode);
++
++	if(missalign>0) {
++		if(!EXI_ImmEx(nChn,ptr,missalign,nMode)) return 0;
++		len -= missalign;
++		ptr += missalign;
++	}
++
++	roundlen = (len&~0x1f);
++	if(nMode==EXI_READ) DCInvalidateRange(ptr,roundlen);
++	else DCStoreRange(ptr,roundlen);
++	if(!EXI_Dma(nChn,ptr,roundlen,nMode,NULL)) return 0;
++	if(!EXI_Sync(nChn)) return 0;
++
++	len -= roundlen;
++	ptr += roundlen;
++	if(len>0) return EXI_ImmEx(nChn,ptr,len,nMode);
++
++	return 1;
++}
++
++// From libogc2: the ID of a device on a channel the caller has locked
++s32 EXI_GetIDEx(s32 nChn,s32 nDev,u32 *nId)
++{
++	s32 ret = 0;
++	u16 cmd = 0x0000;
++
++	if(EXI_Select(nChn,nDev,EXI_SPEED1MHZ)==0) return 0;
++	if(EXI_ImmEx(nChn,&cmd,2,EXI_WRITE)==0) ret |= 0x01;
++	if(EXI_ImmEx(nChn,nId,4,EXI_READ)==0) ret |= 0x02;
++	if(EXI_Deselect(nChn)==0) ret |= 0x04;
++
++	return ret ? 0 : 1;
++}
++
+ s32 EXI_GetID(s32 nChn,s32 nDev,u32 *nId)
+ {
+ 	u64 idtime = 0;
+diff --git a/libogc/lwpcompat/lwpc_common.h b/libogc/lwpcompat/lwpc_common.h
+index cd1f99a..5700427 100644
+--- a/libogc/lwpcompat/lwpc_common.h
++++ b/libogc/lwpcompat/lwpc_common.h
+@@ -1,6 +1,34 @@
+ #pragma once
+ #include <tuxedo/thread.h>
+ #include <tuxedo/sync.h>
++#include <tuxedo/tick.h>
++
++typedef struct LwpcTimeout {
++	KTickTask task;
++	KThrQueue* queue;
++	KThread* self;
++} LwpcTimeout;
++
++MK_INLINE void lwpc_timeout_fn(KTickTask* t)
++{
++	LwpcTimeout* to = (LwpcTimeout*)t;
++	KThrQueueCancel(to->queue, to->self);
++}
++
++// Blocks on q like KThrQueueBlock, but gives up after timeout_ticks; 0 then.
++// Call with interrupts locked.
++MK_INLINE uptr lwpc_block_timeout(KThrQueue* q, uptr token, u64 timeout_ticks)
++{
++	if (!timeout_ticks) {
++		return 0;
++	}
++
++	LwpcTimeout to = { .queue = q, .self = KThreadGetSelf() };
++	KTickTaskStart(&to.task, lwpc_timeout_fn, timeout_ticks, 0);
++	uptr ret = KThrQueueBlock(q, token);
++	KTickTaskStop(&to.task);
++	return ret;
++}
+ 
+ MK_INLINE int lwpc_alloc_slot(u64* used)
+ {
+diff --git a/libogc/lwpcompat/lwpc_queue.c b/libogc/lwpcompat/lwpc_queue.c
+index ff72231..53a4b54 100644
+--- a/libogc/lwpcompat/lwpc_queue.c
++++ b/libogc/lwpcompat/lwpc_queue.c
+@@ -1,5 +1,7 @@
+ #include "lwpc_common.h"
+ #include <ogc/lwp.h>
++#include <ogc/lwp_watchdog.h>
++#include <errno.h>
+ 
+ static KThrQueue lwpc_queue;
+ static u64 lwpc_queue_used;
+@@ -34,6 +36,21 @@ s32 LWP_ThreadSleep(lwpq_t thequeue)
+ 	return -1;
+ }
+ 
++s32 LWP_ThreadTimedSleep(lwpq_t thequeue, const struct timespec* reltime)
++{
++	if (!reltime) {
++		return LWP_ThreadSleep(thequeue);
++	}
++	if (!thequeue || thequeue == LWP_TQUEUE_NULL) {
++		return -1;
++	}
++
++	PPCIrqState st = PPCIrqLockByMsr();
++	uptr woken = lwpc_block_timeout(&lwpc_queue, thequeue, timespec_to_ticks(reltime));
++	PPCIrqUnlockByMsr(st);
++	return woken ? 0 : ETIMEDOUT;
++}
++
+ void LWP_ThreadSignal(lwpq_t thequeue)
+ {
+ 	if (thequeue && thequeue != LWP_TQUEUE_NULL) {
+diff --git a/libogc/lwpcompat/lwpc_sem.c b/libogc/lwpcompat/lwpc_sem.c
+index 758ed5f..0347afd 100644
+--- a/libogc/lwpcompat/lwpc_sem.c
++++ b/libogc/lwpcompat/lwpc_sem.c
+@@ -1,5 +1,7 @@
+ #include "lwpc_common.h"
+ #include <ogc/semaphore.h>
++#include <ogc/lwp_watchdog.h>
++#include <errno.h>
+ 
+ static u64 lwpc_sem_used;
+ static s32 lwpc_sem_table[64];
+@@ -45,6 +47,29 @@ s32 LWP_SemWait(sem_t sem)
+ 	return 0;
+ }
+ 
++s32 LWP_SemTimedWait(sem_t sem, const struct timespec* reltime)
++{
++	if (!reltime) {
++		return LWP_SemWait(sem);
++	}
++	if (!sem || sem == LWP_SEM_NULL) {
++		return -1;
++	}
++
++	s32* obj = &lwpc_sem_table[sem-1];
++	PPCIrqState st = PPCIrqLockByMsr();
++	s32 ret = 0;
++
++	if (--(*obj) < 0 && !lwpc_block_timeout(&lwpc_sem_queue, sem, timespec_to_ticks(reltime))) {
++		// Not woken by a post: give back the count taken above
++		(*obj)++;
++		ret = ETIMEDOUT;
++	}
++
++	PPCIrqUnlockByMsr(st);
++	return ret;
++}
++
+ s32 LWP_SemGetValue(sem_t sem, u32* value)
+ {
+ 	if (!sem || sem == LWP_SEM_NULL) {
+diff --git a/lwip/network.c b/lwip/network.c
+index d8b9ec8..c1e81b1 100644
+--- a/lwip/network.c
++++ b/lwip/network.c
+@@ -29,6 +29,9 @@
+ #include <netif/etharp.h>
+ #include <netif/loopif.h>
+ #include <netif/gcif/gcif.h>
++#include <netif/enc28j60if.h>
++#include <netif/w5500if.h>
++#include <netif/w6x00if.h>
+ 
+ #include <sys/iosupport.h>
+ 
+@@ -1479,6 +1482,13 @@ s32 if_configex(struct in_addr *local_ip,struct in_addr *netmask,struct in_addr
+ 		}
+ 		hbba = bba_create(&g_hNetIF);
+ 		pnet = netif_add(&g_hNetIF,&loc_ip, &mask, &gw, hbba, bba_init, net_input);
++		// No official adapter: the others libogc2 drives, in its order
++		if(!pnet)
++			pnet = netif_add(&g_hNetIF,&loc_ip,&mask,&gw,NULL,w6x00if_init,net_input);
++		if(!pnet)
++			pnet = netif_add(&g_hNetIF,&loc_ip,&mask,&gw,NULL,w5500if_init,net_input);
++		if(!pnet)
++			pnet = netif_add(&g_hNetIF,&loc_ip,&mask,&gw,NULL,enc28j60if_init,net_input);
+ 		if(pnet) {
+ 			netif_set_up(pnet);
+ 			netif_set_default(pnet);
